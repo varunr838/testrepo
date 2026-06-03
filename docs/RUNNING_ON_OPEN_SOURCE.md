@@ -150,25 +150,54 @@ head -50 ripple_index.json
 
 ## Part 5 — Feature 3: `ripple impact` (Blast Radius Analysis)
 
-**What it does:** Given ONE function name, Ripple walks backwards through the call graph
-to find every function that might break if you change it. This is the core feature.
+**What it does:** Given ONE function name, Ripple walks **upward** through the call graph
+to find every function that calls the target (and every function that calls those callers,
+and so on). This tells you what might break if you change the function.
 
-First, pick a function to analyse. Let's use `requests.api.get` — the famous `requests.get()`.
+### ⚠️ Important: Choose the Right Function
+
+`requests.api.get` is a **public API function** — it is meant to be called by *users* of
+the library (your code, not the library's own code). Nothing inside `requests` itself
+calls `get()`. So `ripple impact requests.api.get` correctly shows **blast radius: 0**
+because there are no internal callers to propagate a change to.
+
+Ripple finds the **internal propagation path**. You want to analyse functions that sit
+in the **middle** of the call chain, not at the very top.
+
+**How to find good target functions:** Run `ripple check .` first and look for functions
+that appear many times as callees (called by others). In `requests`, the best targets are:
+
+| Function | Why it's interesting |
+|----------|---------------------|
+| `requests.api.request` | Called by `get`, `post`, `put`, `delete`, `patch` |
+| `requests.sessions.Session.request` | The central dispatch method called by everything |
+| `requests.adapters.HTTPAdapter.send` | The actual HTTP layer |
+| `requests.utils.to_key_val_list` | A utility called across many modules |
+
+### Run the analysis:
 
 ```bash
-ripple impact requests.api.get --path .
+# This function IS called internally — by get(), post(), put(), etc.
+ripple impact requests.api.request --path .
 ```
 
 **What you'll see:**
 
 ```
-Ripple Impact — analysing requests.api.get
+Ripple Impact — analysing requests.api.request
 
 ╭─────────────────────────────────────────────────────────────╮
-│  requests.api.get                                           │
-│  Depth 0 → 1 caller(s) found at depth 1                    │
-│  Blast radius: 3 functions                                  │
+│  requests.api.request                                        │
+│  Blast radius: 6 functions                                   │
 ╰─────────────────────────────────────────────────────────────╯
+
+  Depth 1: requests.api.get      (calls api.request)
+  Depth 1: requests.api.post     (calls api.request)
+  Depth 1: requests.api.put      (calls api.request)
+  Depth 1: requests.api.delete   (calls api.request)
+  Depth 1: requests.api.patch    (calls api.request)
+  Depth 1: requests.api.head     (calls api.request)
+```
 
   Depth 1: requests.adapters.HTTPAdapter.send (called by api.get)
   Depth 2: requests.sessions.Session.request (called by adapters...)
@@ -178,18 +207,23 @@ Ripple Impact — analysing requests.api.get
 ### Try different functions:
 
 ```bash
-# Analyse the Session.request method (central to everything)
+# The most impactful function — everything flows through here
 ripple impact requests.sessions.Session.request --path .
 
 # Analyse with a deeper search (default is 6 levels)
-ripple impact requests.api.get --path . --depth 10
+ripple impact requests.api.request --path . --depth 10
 
 # See what requests.api.get CALLS (downward) instead of who calls it
+# This is how you'd check get() — look at its dependencies, not callers
 ripple impact requests.api.get --path . --direction downward
 
 # Get the output as JSON (useful for scripts)
-ripple impact requests.api.get --path . --json
+ripple impact requests.api.request --path . --json
 ```
+
+> **Rule of thumb:** If blast radius = 0, the function is a **top-level entry point**
+> (public API). Switch to `--direction downward` to see what it depends on, or pick
+> a function one level deeper in the call chain.
 
 ---
 
@@ -199,8 +233,8 @@ Temporal coupling finds files that always change **together** in commits, even i
 don't directly call each other in the code. This reveals hidden dependencies.
 
 ```bash
-# This analyses the last 90 days of commits automatically
-ripple impact requests.api.get --path . --git-days 90
+# Use a function with real callers — not a public API endpoint
+ripple impact requests.api.request --path . --git-days 90
 ```
 
 **What you'll additionally see:**
@@ -248,7 +282,8 @@ ls coverage.xml
 ### Step 3: Run Ripple with coverage
 
 ```bash
-ripple impact requests.api.get \
+# Use a function that has internal callers
+ripple impact requests.api.request \
     --path . \
     --coverage-xml coverage.xml
 ```
@@ -272,7 +307,7 @@ ripple impact requests.api.get \
 ### Step 4: Generate test stubs for uncovered critical functions
 
 ```bash
-ripple impact requests.api.get \
+ripple impact requests.api.request \
     --path . \
     --coverage-xml coverage.xml \
     --safety-net safety_net_tests.py
@@ -293,7 +328,7 @@ function in the blast radius.
 ### Basic analysis of a specific function:
 
 ```bash
-ripple analyze --function requests.api.get --path ~/requests
+ripple analyze --function requests.api.request --path ~/requests
 ```
 
 ### Analyze with coverage + generate safety net:
@@ -303,7 +338,7 @@ cd ~/requests
 pytest --cov=requests --cov-report=xml
 
 ripple analyze \
-    --function requests.api.get \
+    --function requests.api.request \
     --path . \
     --coverage-xml coverage.xml \
     --safety-net stubs.py
@@ -330,7 +365,7 @@ ripple analyze --staged --path .
 ```bash
 # Emits JSON to stdout (for parsing), Rich to stderr (for humans)
 # Exits with code 1 if any HIGH or CRITICAL risk is found
-ripple analyze --function requests.api.get --path . --ci --fail-on high
+ripple analyze --function requests.api.request --path . --ci --fail-on high
 echo "Exit code: $?"
 ```
 
@@ -473,6 +508,7 @@ ripple serve --path . --coverage-xml coverage.xml  # With coverage
 |---------|----------|
 | `ripple: command not found` | Run `pip install -e .` from the ripple folder again |
 | `Function not found` in dashboard | Use the exact qualified name from `ripple check` |
+| `Blast radius: 0 functions` | The function is a public API entry point — nothing inside the library calls it. Use `--direction downward` to see its dependencies, or pick a deeper function like `requests.api.request` instead of `requests.api.get` |
 | Graph shows no nodes | The function name must match exactly (copy from `ripple check` output) |
 | `No git repository found` | Temporal coupling requires a git repo — clone instead of downloading a zip |
 | Coverage XML not loading | Run `pytest --cov=<package> --cov-report=xml` inside the target project |

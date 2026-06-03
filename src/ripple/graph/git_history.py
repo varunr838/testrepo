@@ -12,15 +12,16 @@ imports billing.py. This coupling is invisible to static analysis.
 
 GIT LOG COMMAND USED:
 ---------------------
-    git log --follow --name-only --format="%H %ad" --date=short --after="90 days ago"
+    git log --name-only --format="%H %ad" --date=short --after="90 days ago"
 
 Breaking it down:
-  --follow            : follow file renames (so payment.py → payments.py
-                        is still treated as the same file's history)
   --name-only         : show only file names changed (not the diff)
   --format="%H %ad"   : output format: <commit_hash> <author_date>
   --date=short        : dates like "2024-01-15" (no time component)
   --after="90 days ago": only look at the last 90 days
+
+NOTE: --follow is intentionally omitted. It requires exactly one file path
+argument and is incompatible with whole-repo multi-file log scanning.
 
 EXAMPLE OUTPUT:
 ---------------
@@ -136,7 +137,6 @@ def parse_git_log(
     """
     cmd = [
         "git", "log",
-        "--follow",           # follow renames
         "--name-only",        # show file names only (no diffs)
         f"--format=%H %ad",   # hash + author date
         "--date=short",       # YYYY-MM-DD format
