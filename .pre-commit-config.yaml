@@ -1,0 +1,32 @@
+repos:
+  # ── Ruff: fast linter + formatter (replaces flake8 + black) ──────────────
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.4.4
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+
+  # ── Standard hygiene ─────────────────────────────────────────────────────
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: debug-statements     # catches leftover breakpoint() / pdb calls
+
+  # ── Ripple itself as a pre-commit hook ───────────────────────────────────
+  # This is the whole point: before every push, Ripple analyses what changed
+  # and writes an impact report.  The hook is "always pass" (exit 0) so it
+  # never blocks the commit — it only prints a warning report.
+  - repo: local
+    hooks:
+      - id: ripple-impact
+        name: "Ripple — impact analysis"
+        language: python
+        entry: ripple check --staged
+        pass_filenames: false
+        stages: [pre-push]
